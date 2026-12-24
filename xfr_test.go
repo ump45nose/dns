@@ -35,6 +35,21 @@ func SingleEnvelopeXfrServer(w ResponseWriter, req *Msg) {
 	w.Hijack()
 }
 
+func AxfrErrorAfterFirstServer(w ResponseWriter, req *Msg) {
+	m := new(Msg)
+	m.SetReply(req)
+	m.Authoritative = true
+	m.Answer = []RR{xfrSoa}
+	w.WriteMsg(m)
+
+	m = new(Msg)
+	m.SetReply(req)
+	m.Rcode = RcodeServerFailure
+	m.Answer = []RR{xfrA, xfrSoa}
+	w.WriteMsg(m)
+	w.Hijack()
+}
+
 func MultipleEnvelopeXfrServer(w ResponseWriter, req *Msg) {
 	ch := make(chan *Envelope)
 	tr := new(Transfer)
@@ -71,6 +86,36 @@ func TestInvalidXfr(t *testing.T) {
 		if msg.Error == nil {
 			t.Fatal("failed to catch 'no SOA' error")
 		}
+	}
+}
+
+func TestAxfrErrorAfterFirstMessage(t *testing.T) {
+	HandleFunc("miek.nl.", AxfrErrorAfterFirstServer)
+	defer HandleRemove("miek.nl.")
+
+	s, addrstr, _, err := RunLocalTCPServer(":0")
+	if err != nil {
+		t.Fatalf("unable to run test server: %s", err)
+	}
+	defer s.Shutdown()
+
+	tr := new(Transfer)
+	m := new(Msg)
+	m.SetAxfr("miek.nl.")
+
+	c, err := tr.In(m, addrstr)
+	if err != nil {
+		t.Fatal("failed to zone transfer in", err)
+	}
+
+	var gotErr error
+	for msg := range c {
+		if msg.Error != nil {
+			gotErr = msg.Error
+		}
+	}
+	if gotErr == nil {
+		t.Fatal("expected error for non-NOERROR rcode after first AXFR message")
 	}
 }
 

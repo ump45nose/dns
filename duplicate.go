@@ -1,5 +1,7 @@
 package dns
 
+import "strings"
+
 //go:generate go run duplicate_generate.go
 
 // IsDuplicate checks of r1 and r2 are duplicates of each other, excluding the TTL.
@@ -34,4 +36,39 @@ func (r1 *RR_Header) isDuplicate(_r2 RR) bool {
 }
 
 // isDuplicateName checks if the domain names s1 and s2 are equal.
-func isDuplicateName(s1, s2 string) bool { return equal(s1, s2) }
+func isDuplicateName(s1, s2 string) bool {
+	if !strings.ContainsRune(s1, '\\') && !strings.ContainsRune(s2, '\\') {
+		return equal(s1, s2)
+	}
+	// Escapes can encode the same wire name in different ways, e.g. a.example.
+	// and \097.example. Compare the uncompressed wire format instead.
+	var buf1, buf2 [256]byte
+	n1, err1 := PackDomainName(s1, buf1[:], 0, nil, false)
+	n2, err2 := PackDomainName(s2, buf2[:], 0, nil, false)
+	if err1 != nil || err2 != nil {
+		// Keep the presentation-format comparison for invalid names.
+		return equal(s1, s2)
+	}
+	return equalWireNames(buf1[:n1], buf2[:n2])
+}
+
+// equalWireNames compares two uncompressed wire-format domain names
+// case-insensitively as ASCII.
+func equalWireNames(a, b []byte) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		ai, bi := a[i], b[i]
+		if ai >= 'A' && ai <= 'Z' {
+			ai |= 'a' - 'A'
+		}
+		if bi >= 'A' && bi <= 'Z' {
+			bi |= 'a' - 'A'
+		}
+		if ai != bi {
+			return false
+		}
+	}
+	return true
+}

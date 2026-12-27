@@ -93,6 +93,33 @@ func TestDuplicateDomain(t *testing.T) {
 	}
 }
 
+func TestDuplicateEscapedOwner(t *testing.T) {
+	tests := []struct {
+		name1, name2 string
+		want         bool
+	}{
+		{"a.example.com.", `\097.example.com.`, true},
+		{`\065.example.com.`, "a.example.com.", true},
+		{`a\.b.example.com.`, `\097\046b.example.com.`, true},
+		{`\097.example.com.`, "b.example.com.", false},
+		{`\097.example.com.`, `\098.example.com.`, false},
+		{"A.Example.COM.", "a.example.com.", true},
+	}
+	for _, tt := range tests {
+		r1, err := NewRR(tt.name1 + " 3600 IN A 192.0.2.1")
+		if err != nil {
+			t.Fatalf("failed to parse %q: %v", tt.name1, err)
+		}
+		r2, err := NewRR(tt.name2 + " 3600 IN A 192.0.2.1")
+		if err != nil {
+			t.Fatalf("failed to parse %q: %v", tt.name2, err)
+		}
+		if got := IsDuplicate(r1, r2); got != tt.want {
+			t.Errorf("IsDuplicate(%q, %q) = %v, want %v", tt.name1, tt.name2, got, tt.want)
+		}
+	}
+}
+
 func TestDuplicateWrongRrtype(t *testing.T) {
 	// Test that IsDuplicate won't panic for a record that's lying about
 	// it's Rrtype.

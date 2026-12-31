@@ -2,7 +2,10 @@ package dns
 
 import (
 	"crypto/tls"
+	"encoding/binary"
 	"errors"
+	"io"
+	"net"
 	"testing"
 	"time"
 )
@@ -271,4 +274,69 @@ func TestTSIGNotSigned(t *testing.T) {
 	defer s.Shutdown()
 
 	axfrTestingSuiteWithMsgNotSigned(t, addrstr, tsigSecretProvider(tsigSecret))
+}
+
+func TestInAxfrInvalidRcodeAfterFirstMessage(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer ln.Close()
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		lenBuf := make([]byte, 2)
+		if _, err := io.ReadFull(conn, lenBuf); err != nil {
+			return
+		}
+		raw := make([]byte, binary.BigEndian.Uint16(lenBuf))
+		if _, err := io.ReadFull(conn, raw); err != nil {
+			return
+		}
+		req := new(Msg)
+		if err := req.Unpack(raw); err != nil {
+			return
+		}
+		writeMsg := func(m *Msg) {
+			b, err := m.Pack()
+			if err != nil {
+				return
+			}
+			pfx := [2]byte{byte(len(b) >> 8), byte(len(b))}
+			if _, err := conn.Write(pfx[:]); err != nil {
+				return
+			}
+			_, _ = conn.Write(b)
+		}
+		m1 := new(Msg)
+		m1.SetReply(req)
+		m1.Authoritative = true
+		m1.Answer = []RR{xfrSoa}
+		writeMsg(m1)
+
+		m2 := new(Msg)
+		m2.SetReply(req)
+		m2.Rcode = RcodeServerFailure
+		m2.Answer = []RR{xfrA, xfrSoa}
+		writeMsg(m2)
+	}()
+
+	m := new(Msg)
+	m.SetAxfr("miek.nl.")
+	c, err := new(Transfer).In(m, ln.Addr().String())
+	if err != nil {
+		t.Fatalf("Transfer.In: %v", err)
+	}
+	var gotErr error
+	for env := range c {
+		if env.Error != nil {
+			gotErr = env.Error
+		}
+	}
+	if gotErr == nil {
+		t.Fatal("expected an error for a non-NOERROR AXFR message after the first one, got nil")
+	}
 }
